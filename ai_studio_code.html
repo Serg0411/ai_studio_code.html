@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Интервальный Таймер</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #202020;
+            color: white;
+            margin: 0;
+        }
+
+        .container {
+            text-align: center;
+            background: #333;
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 15px 30px rgba(0,0,0,0.6);
+            width: 350px;
+        }
+
+        .inputs {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            margin-bottom: 20px;
+            text-align: left;
+        }
+
+        label { font-size: 14px; color: #aaa; }
+
+        input {
+            padding: 10px;
+            font-size: 16px;
+            background: #444;
+            border: 1px solid #555;
+            color: white;
+            border-radius: 5px;
+            width: 100%;
+            box-sizing: border-box; /* Чтобы padding не ломал ширину */
+        }
+
+        .timer-display {
+            font-size: 60px;
+            font-family: 'Courier New', monospace; /* Моноширинный шрифт для цифр */
+            margin: 20px 0;
+            color: #4cd137;
+        }
+
+        .status {
+            height: 20px;
+            font-size: 14px;
+            color: #e1b12c;
+            margin-bottom: 15px;
+        }
+
+        button {
+            padding: 12px 25px;
+            font-size: 16px;
+            cursor: pointer;
+            border: none;
+            border-radius: 8px;
+            margin: 5px;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+
+        .btn-start { background-color: #4cd137; color: #000; }
+        .btn-stop { background-color: #e84118; color: white; }
+        .btn-reset { background-color: #7f8fa6; color: white; }
+
+        button:active { transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h2>Таймер с отсечками</h2>
+        
+        <div class="inputs">
+            <div>
+                <label>Общее время (минуты):</label>
+                <input type="number" id="totalTimeInput" value="10">
+            </div>
+            <div>
+                <label>Подавать сигнал на (минуты через запятую):</label>
+                <input type="text" id="intervalsInput" value="3, 5, 9.5">
+            </div>
+        </div>
+
+        <div class="status" id="statusMessage"></div>
+        <div class="timer-display" id="timer">00:00</div>
+
+        <div>
+            <button class="btn-start" onclick="start()">Старт</button>
+            <button class="btn-stop" onclick="pause()">Пауза</button>
+            <button class="btn-reset" onclick="reset()">Сброс</button>
+        </div>
+    </div>
+
+    <script>
+        let timerInterval = null;
+        let secondsElapsed = 0; // Сколько секунд ПРОШЛО
+        let totalSeconds = 0;   // Общее время
+        let checkPoints = [];   // Массив секунд, когда нужно пищать
+        let isRunning = false;
+
+        const display = document.getElementById('timer');
+        const statusMsg = document.getElementById('statusMessage');
+
+        // --- ГЕНЕРАТОР ЗВУКА (Без внешних файлов) ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function beep(duration = 500, frequency = 440) {
+            // Создаем осциллятор (генератор волны)
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            oscillator.type = 'sine'; // Тип волны (sine - мягкий писк)
+            oscillator.frequency.value = frequency; // Частота (высота звука)
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            oscillator.start();
+            
+            // Плавно убираем звук в конце, чтобы не "щелкало"
+            gainNode.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration / 1000);
+            
+            setTimeout(() => {
+                oscillator.stop();
+            }, duration);
+        }
+
+        function start() {
+            if (isRunning) return;
+
+            // Если запускаем с нуля, нужно считать данные из полей
+            if (secondsElapsed === 0) {
+                const totalMins = parseFloat(document.getElementById('totalTimeInput').value);
+                const intervalsStr = document.getElementById('intervalsInput').value;
+
+                if (!totalMins) {
+                    alert("Введите общее время!");
+                    return;
+                }
+
+                totalSeconds = totalMins * 60;
+
+                // Превращаем строку "3, 5, 10" в массив секунд [180, 300, 600]
+                // 1. split(',') разбивает строку по запятым
+                // 2. map(...) проходит по каждому кусочку, чистит пробелы и умножает на 60
+                checkPoints = intervalsStr.split(',').map(str => {
+                    return Math.round(parseFloat(str.trim()) * 60);
+                });
+                
+                // Убираем пустые значения (NaN), если пользователь ввел лишнюю запятую
+                checkPoints = checkPoints.filter(n => !isNaN(n));
+            }
+            
+            // Активируем звук (браузеры требуют взаимодействия пользователя)
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            isRunning = true;
+            statusMsg.innerText = "Таймер запущен...";
+
+            timerInterval = setInterval(() => {
+                secondsElapsed++;
+                updateDisplay();
+                checkTime();
+
+                if (secondsElapsed >= totalSeconds) {
+                    finish();
+                }
+            }, 1000);
+        }
+
+        function checkTime() {
+            // Если текущее прошедшее время есть в нашем списке чекпоинтов
+            if (checkPoints.includes(secondsElapsed)) {
+                statusMsg.innerText = "СИГНАЛ!";
+                display.style.color = "yellow"; // Мигаем желтым
+                beep(800, 600); // Длинный писк
+
+                // Возвращаем цвет через секунду
+                setTimeout(() => {
+                    display.style.color = "#4cd137";
+                    statusMsg.innerText = "";
+                }, 1000);
+            }
+        }
+
+        function pause() {
+            clearInterval(timerInterval);
+            isRunning = false;
+            statusMsg.innerText = "Пауза";
+        }
+
+        function reset() {
+            pause();
+            secondsElapsed = 0;
+            updateDisplay();
+            statusMsg.innerText = "";
+            display.style.color = "#4cd137";
+        }
+
+        function finish() {
+            pause();
+            statusMsg.innerText = "Готово!";
+            display.style.color = "red";
+            beep(1000, 300); // Низкий звук окончания
+            
+            // Тройной писк
+            setTimeout(() => beep(200, 300), 1200);
+            setTimeout(() => beep(200, 300), 1500);
+        }
+
+        function updateDisplay() {
+            const mins = Math.floor(secondsElapsed / 60);
+            const secs = secondsElapsed % 60;
+            display.innerText = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+    </script>
+</body>
+</html>
